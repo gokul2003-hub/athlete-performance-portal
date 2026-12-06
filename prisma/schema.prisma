@@ -1,0 +1,108 @@
+// Athlete Performance Portal — Prisma schema.
+// Datasource: SQLite locally. To run on Postgres: change `provider` to "postgresql"
+// and DATABASE_URL to a postgres:// URL, then `prisma migrate dev`.
+// NOTE: role/type/status are String columns (SQLite has no enums) validated by
+// zod/TS unions in lib/validation.ts + lib/constants.ts — on Postgres they can be
+// promoted to native enums without other changes.
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "sqlite"
+  url      = env("DATABASE_URL")
+}
+
+model District {
+  id          String        @id @default(cuid())
+  code        String        @unique // e.g. CHN, CGP, CBE, MDU
+  name        String
+  createdAt   DateTime      @default(now())
+  centers     Center[]
+  participants Participant[]
+
+  @@index([name])
+}
+
+model Center {
+  id           String        @id @default(cuid())
+  name         String
+  address      String        @default("")
+  districtId   String
+  district     District      @relation(fields: [districtId], references: [id], onDelete: Cascade)
+  createdAt    DateTime      @default(now())
+  participants Participant[]
+
+  @@index([districtId])
+}
+
+model Participant {
+  id            String    @id @default(cuid())
+  participantId String    @unique // ATH-CHN-00012
+  name          String
+  mobile        String    @unique // E.164, e.g. +919876543210
+  role          String    @default("PARTICIPANT") // ADMIN | PARTICIPANT
+  verified      Boolean   @default(false)
+  districtId    String
+  centerId      String
+  district      District  @relation(fields: [districtId], references: [id], onDelete: Cascade)
+  center        Center    @relation(fields: [centerId], references: [id], onDelete: Cascade)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  // Session revocation: JWT carries this value; logout (or an admin "sign out
+  // everywhere") increments it, invalidating every outstanding session cookie.
+  sessionVersion Int      @default(0)
+  videos        Video[]
+
+  @@index([districtId])
+  @@index([centerId])
+  @@index([verified])
+}
+
+model Video {
+  id            String       @id @default(cuid())
+  participantId String
+  participant   Participant  @relation(fields: [participantId], references: [id], onDelete: Cascade)
+  type          String // SPRINT | JUMP | PLANK | AGILITY
+  url           String
+  poster        String       @default("")
+  metricValue   Float? // raw metric (seconds / cm), null until measured
+  unit          String // "s" | "cm"
+  status        String       @default("Pending") // Completed | Pending | Under Review
+  recordedAt    DateTime?
+  createdAt     DateTime     @default(now())
+
+  @@unique([participantId, type])
+  @@index([participantId])
+  @@index([status])
+}
+
+
+// Per-district monotonically increasing sequence for participant IDs.
+// Incremented inside the same transaction that creates the Participant,
+// so IDs are unique & gap-tolerant under concurrency (row lock via upsert).
+model IdSequence {
+  districtCode String @id
+  seq          Int    @default(0)
+  updatedAt    DateTime @updatedAt
+}
+
+model OtpCode {
+  id            String    @id @default(cuid())
+  mobile        String
+  codeHash      String
+  salt          String
+  expiresAt     DateTime
+  attempts      Int       @default(0)
+  consumedAt    DateTime?
+  payload       String?
+  purpose       String    @default("unknown")
+  messageSid    String?
+  messageStatus String?
+  createdAt     DateTime  @default(now())
+
+  @@index([mobile, createdAt])
+  @@index([mobile, consumedAt])
+  @@index([expiresAt])
+}
